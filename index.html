@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#FAF9F6">
+<title>Town Shuttle · Middlesex School</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap">
+<style>
+  :root {
+    --bg: #FAF9F6; --ink: #181818; --gray: #6B6A66; --soft: #9B9A95; --line: #D3D2CC;
+    --green: #2E7A55; --gold: #B98A33;
+  }
+  * { box-sizing: border-box; min-width: 0; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg); color: var(--ink);
+    font: 16px/1.45 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; }
+  button:focus-visible, summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 clamp(20px, 3.2vw, 40px); }
+  .label { font-size: 13px; letter-spacing: .07em; text-transform: uppercase; color: var(--gray); }
+
+  /* masthead */
+  .mast { text-align: center; padding: calc(env(safe-area-inset-top) + 28px) 0 30px; border-bottom: 1px solid var(--line); }
+  .mast .title { font-size: clamp(34px, 6vw, 46px); font-weight: 400; letter-spacing: -0.01em; line-height: 1.1; margin-top: 8px; }
+
+  /* the route + where the shuttle is */
+  .intro { padding: clamp(40px, 7vw, 64px) 0 clamp(36px, 6vw, 56px); border-bottom: 1px solid var(--line); }
+  .labelrow { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .demo { display: inline-flex; align-items: center; gap: 8px; }
+  .demo[hidden] { display: none; }
+  .demo i { width: 9px; height: 9px; border-radius: 50%; background: var(--gold); }
+  h1 { font-size: clamp(44px, 10.5vw, 66px); font-weight: 400; letter-spacing: -0.03em; line-height: 1.04; margin: 22px 0 16px; }
+  .route { font-size: clamp(18px, 2.4vw, 22px); color: var(--gray); margin: 0; }
+  .where { display: flex; align-items: center; gap: 12px; font-size: clamp(17px, 2.2vw, 20px); margin: 18px 0 0; }
+  .where .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--soft); flex: none; }
+  .where[data-state="live"] .dot { background: var(--green); }
+  .where[data-state="stale"] .dot { background: var(--gold); }
+  .meta { font-size: clamp(15px, 2vw, 18px); color: var(--soft); margin: 10px 0 0; }
+
+  /* stop rows */
+  .stops { list-style: none; margin: 0; padding: 0; }
+  .stop { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 20px;
+          padding: clamp(30px, 5vw, 46px) 0; border-bottom: 1px solid var(--line); }
+  .stop .name { display: block; font-size: clamp(30px, 6.4vw, 42px); font-weight: 400; letter-spacing: -0.015em; line-height: 1.1; margin-top: 10px; }
+  .stop .landmark { display: block; font-size: clamp(16px, 2.2vw, 19px); color: var(--gray); margin-top: 10px; }
+  .when { text-align: right; }
+  .num { display: block; font-size: clamp(54px, 12.5vw, 68px); font-weight: 500; line-height: 1; letter-spacing: -0.025em; font-variant-numeric: tabular-nums; }
+  .num.word { font-size: clamp(34px, 8vw, 44px); }
+  .unit { display: block; margin-top: 10px; max-width: 9.5em; margin-left: auto; }
+  .stops.dim .num { color: var(--soft); }
+
+  /* check-in (demo only) */
+  .checkin { padding: 44px 0 8px; }
+  .checkin[hidden] { display: none; }
+  .checkin h2 { font-size: 20px; font-weight: 500; margin: 0; }
+  .checkin p { color: var(--gray); font-size: 17px; margin: 14px 0 0; }
+  .checkin button { display: block; width: 100%; min-height: 64px; margin-top: 22px; border: 0; border-radius: 0;
+                    background: var(--ink); color: #fff; font-size: 16px; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+  .checkin .cnote { font-size: 15px; }
+  .checkin .cnote[hidden] { display: none; }
+
+  /* small print */
+  .foot { padding: 32px 0 calc(env(safe-area-inset-bottom) + 36px); color: var(--soft); font-size: 14px; }
+  .foot p { margin: 0; max-width: 62ch; }
+  .foot details { margin-top: 18px; }
+  .foot details[hidden] { display: none; }
+  .foot summary { cursor: pointer; color: var(--gray); min-height: 32px; }
+  .foot .ctrls { display: flex; gap: 10px; margin-top: 10px; }
+  .foot .ctrls button { border: 1px solid var(--line); background: transparent; color: var(--ink); padding: 10px 16px; min-height: 44px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="mast">
+    <div class="label">Middlesex School</div>
+    <div class="title">Town Shuttle</div>
+  </header>
+
+  <main>
+    <section class="intro" aria-live="polite">
+      <div class="labelrow">
+        <span class="label">The town route</span>
+        <span class="label demo" id="demoTag" hidden><i></i>Demo data</span>
+      </div>
+      <h1>The next arrival.</h1>
+      <p class="route" id="route"></p>
+      <p class="where" id="where" data-state="off"><span class="dot"></span><span id="whereText">Checking where the shuttle is…</span></p>
+      <p class="meta" id="meta"></p>
+    </section>
+
+    <ol class="stops" id="stops"></ol>
+
+    <section class="checkin" id="checkin" hidden>
+      <h2>Waiting at a stop?</h2>
+      <p>Let the driver know you're there.</p>
+      <button type="button" id="checkinBtn">Check in at my stop</button>
+      <p class="cnote" id="cnote" hidden>Check-in isn't connected yet. In the full version, this tells the driver you're waiting.</p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p id="note"></p>
+    <details id="demoControls" hidden>
+      <summary>Demo controls</summary>
+      <div class="ctrls">
+        <button type="button" id="speedBtn">Speed 10×</button>
+        <button type="button" id="gpsBtn">Pause GPS</button>
+      </div>
+    </details>
+  </footer>
+</div>
+
+<noscript><p style="padding:20px">This page needs JavaScript.</p></noscript>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"
+        integrity="sha384-A97u3Qnt9GZHURO9YJZRe7VQgGUeFzcv6I1oIGnUTxQrCxnpQMwR0/G8F2zt9abZ" crossorigin="anonymous"></script>
+<script src="config.js"></script>
+<script src="shuttle.js"></script>
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  // If anything unexpected breaks, say so on screen instead of showing a half-built page.
+  function showError(msg) {
+    $("whereText").textContent = "Something went wrong · please reload";
+    $("meta").textContent = msg;
+  }
+  window.addEventListener("error", (e) => showError(e.message || "unknown error"));
+  if (!window.SHUTTLE_CONFIG || !window.Shuttle) {
+    showError("A file didn't load (" + [!window.SHUTTLE_CONFIG && "config.js", !window.Shuttle && "shuttle.js"].filter(Boolean).join(", ") + ")");
+    return;
+  }
+
+  const cfg = window.SHUTTLE_CONFIG;
+  const S = window.Shuttle;
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+  const configured = Boolean(cfg.supabaseUrl && cfg.supabaseKey);
+  const demo = !configured || location.hash === "#demo";
+  const run = demo ? { ...cfg, alwaysInService: true } : cfg;
+  const n = run.stops.length;
+  const order = [...Array(n).keys()].slice(1).concat(0); // Stop 1, Stop 2, … then Campus
+
+  let row = null;              // latest shuttle report
+  let connectionProblem = false;
+  let now = () => Date.now();  // demo mode swaps in a simulated clock
+
+  $("route").textContent = run.routeLabel || run.stops.map((s) => s.name).concat(run.stops[0].name).join(" → ");
+  $("note").textContent = "Times are approximate: they use distance and an average speed, not live traffic." +
+    (run.stopsConfirmed ? "" : " Pickup spots are approximate until the school confirms them.");
+
+  $("stops").innerHTML = order.map((i) => {
+    const s = run.stops[i];
+    return `<li class="stop" data-i="${i}">
+      <div><span class="label"><span>${String(i === 0 ? n : i).padStart(2, "0")}</span><span class="role"></span></span>
+        <span class="name">${esc(s.name)}</span><span class="landmark">${esc(s.landmark || "")}</span></div>
+      <div class="when"><span class="num">—</span><span class="label unit"></span></div>
+    </li>`;
+  }).join("");
+
+  /* ---------- wording ---------- */
+  // "Next stop" / "Following stop" / "Return" follow the shuttle, not a fixed order.
+  function roles(result) {
+    const out = {};
+    if (!["live", "stale"].includes(result.status.state)) return out;
+    const upcoming = order.filter((i) => ["eta", "arriving", "after_departure"].includes(result.stops[i].kind))
+      .sort((a, b) => (result.stops[a].seconds || 0) - (result.stops[b].seconds || 0));
+    upcoming.forEach((i, k) => { out[i] = k === 0 ? "Next stop" : i === 0 ? "Return" : "Following stop"; });
+    order.forEach((i) => {
+      const kind = result.stops[i].kind;
+      if (kind === "at_stop" || kind === "at_campus") out[i] = "Shuttle is here";
+      if (kind === "after_campus") out[i] = "Next loop";
+    });
+    return out;
+  }
+
+  function when(e) {
+    const m = e.seconds != null ? S.minutes(e.seconds) : null;
+    switch (e.kind) {
+      case "eta": return { num: String(m), unit: m === 1 ? "Minute" : "Minutes" };
+      case "arriving": return { num: "Now", unit: "Arriving", word: true };
+      case "at_stop": case "at_campus": return { num: "Here", unit: "Now", word: true };
+      case "after_departure": return { num: String(m), unit: "Min after it leaves" };
+      case "after_campus": return { num: `${m}+`, unit: "Minutes" };
+      default: return { num: "—", unit: "" };
+    }
+  }
+
+  function whereLines(result) {
+    const st = result.status;
+    if (connectionProblem) return { state: "off", main: "No connection", meta: "Retrying…" };
+    if (st.state === "not_running") return { state: "off", main: "Not running now", meta: `Runs daily ${S.hoursLabel(run)}` };
+    if (st.state === "offline") return { state: "off", main: "Shuttle offline", meta: "The driver isn't sharing the location right now" };
+    if (st.state === "unavailable") {
+      const seen = typeof row.updated_at === "number" ? row.updated_at : Date.parse(row.updated_at);
+      return { state: "off", main: "Location unavailable", meta: `Last seen ${S.clockTime(run, seen)}` };
+    }
+    const updated = st.state === "live" ? `Updated ${S.ago(st.age)}` : `Last seen ${S.ago(st.age)} · times may be off`;
+    if (result.stops.every((e) => e.reason === "off_route")) return { state: st.state, main: "Away from its usual route", meta: updated };
+    if (row.at_stop != null) {
+      const at = row.at_stop, next = (at + 1) % n;
+      return { state: st.state, main: at === 0 ? `At campus · Next: ${run.stops[next].name}` : `At ${run.stops[at].name}`, meta: updated };
+    }
+    const next = (row.leg + 1) % n, e = result.stops[next];
+    const near = row.near ? `Near ${row.near} · ` : ""; // a street name, once the driver phone can provide one
+    return {
+      state: st.state,
+      main: `${near}Heading to ${run.stops[next].name}`,
+      meta: (e.kind === "eta" ? `${S.miles(e.meters)} to next stop · ` : "") + updated,
+    };
+  }
+
+  /* ---------- drawing ---------- */
+  function render() {
+    const result = S.estimates(run, row, now());
+    const w = whereLines(result);
+    $("where").dataset.state = w.state;
+    $("whereText").textContent = w.main;
+    $("meta").textContent = w.meta;
+
+    const r = roles(result);
+    $("stops").classList.toggle("dim", result.status.state === "stale");
+    for (const li of $("stops").children) {
+      const i = Number(li.dataset.i), v = when(result.stops[i]);
+      li.querySelector(".role").textContent = r[i] ? ` / ${r[i]}` : "";
+      const num = li.querySelector(".num");
+      num.textContent = v.num;
+      num.classList.toggle("word", Boolean(v.word));
+      li.querySelector(".unit").textContent = v.unit;
+    }
+  }
+
+  /* ---------- data: live or demo ---------- */
+  function startLive() {
+    if (!window.supabase) { connectionProblem = true; render(); return; }
+    const client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    let busy = false;
+    async function poll() {
+      if (busy) return;
+      busy = true;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000); // don't wait forever on a bad connection
+      try {
+        const { data, error } = await client.from("shuttle_status")
+          .select("lat,lng,leg,at_stop,sharing,updated_at").eq("id", 1).abortSignal(ctrl.signal).single();
+        if (error) throw error;
+        row = data; connectionProblem = false;
+      } catch (e) {
+        connectionProblem = true;
+      } finally {
+        clearTimeout(timer);
+        busy = false; render();
+      }
+    }
+    poll();
+    setInterval(poll, run.checkEverySeconds * 1000);
+    setInterval(render, 1000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+  }
+
+  function startDemo() {
+    $("demoTag").hidden = false;
+    $("demoControls").hidden = false;
+    $("checkin").hidden = false;
+    $("checkinBtn").addEventListener("click", () => { $("cnote").hidden = false; });
+
+    const WAIT_AT_CAMPUS = 180; // the simulator's own made-up campus wait
+    const phases = [];
+    let total = 0;
+    for (let i = 0; i < n; i++) {
+      const wait = i === 0 ? WAIT_AT_CAMPUS : run.dwellSeconds;
+      phases.push({ at: i, start: total, dur: wait }); total += wait;
+      const drive = S.legSeconds(run, i);
+      phases.push({ from: i, to: (i + 1) % n, start: total, dur: drive }); total += drive;
+    }
+    const positionAt = (t) => {
+      const p = phases.find((ph) => t >= ph.start && t < ph.start + ph.dur) || phases[0];
+      if (p.at !== undefined) return { lat: run.stops[p.at].lat, lng: run.stops[p.at].lng };
+      const f = (t - p.start) / p.dur, a = run.stops[p.from], b = run.stops[p.to];
+      return { lat: a.lat + (b.lat - a.lat) * f, lng: a.lng + (b.lng - a.lng) * f };
+    };
+
+    let simT = WAIT_AT_CAMPUS + 0.35 * S.legSeconds(run, 0); // start part-way to Stop 1
+    let simClock = Date.now();
+    let speed = 10, gpsOn = true, state = null;
+    now = () => simClock;
+
+    const tick = (steps) => {
+      for (let k = 0; k < steps; k++) { // one simulated second at a time
+        simT = (simT + 1) % total;
+        simClock += 1000;
+        if (gpsOn) {
+          const pos = positionAt(simT);
+          state = S.updateState(run, state, pos);
+          row = { ...pos, leg: state.leg, at_stop: state.at, sharing: true, updated_at: simClock };
+        }
+      }
+    };
+    tick(1);
+    setInterval(() => { tick(speed); render(); }, 1000);
+
+    const speeds = [1, 10, 30];
+    $("speedBtn").addEventListener("click", () => {
+      speed = speeds[(speeds.indexOf(speed) + 1) % speeds.length];
+      $("speedBtn").textContent = `Speed ${speed}×`;
+    });
+    $("gpsBtn").addEventListener("click", () => {
+      gpsOn = !gpsOn;
+      $("gpsBtn").textContent = gpsOn ? "Pause GPS" : "Resume GPS";
+    });
+  }
+
+  if (demo) startDemo(); else startLive();
+  render();
+})();
+</script>
+</body>
+</html>

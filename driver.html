@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B1016">
+<meta name="robots" content="noindex">
+<title>Shuttle Driver</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0B1016; --card: #151C24; --ink: #F1F5F9; --muted: #94A3B8; --line: #263241;
+    --ok: #22C55E; --warn: #F59E0B; --err: #F87171; --accent: #2DD4BF;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.45 Inter, system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
+  button { font: inherit; cursor: pointer; }
+  button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  main { max-width: 560px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 20px) 20px calc(env(safe-area-inset-bottom) + 28px); }
+  h1 { font-size: 28px; margin: 0; letter-spacing: -0.01em; }
+  .muted { color: var(--muted); margin: 4px 0 20px; font-size: 15px; }
+  .setup { background: #3B2A0A; color: #FCD34D; border-radius: 12px; padding: 12px 14px; font-size: 15px; margin-bottom: 16px; }
+  .setup[hidden] { display: none; }
+  .field span { display: block; font-size: 14px; color: var(--muted); margin-bottom: 6px; }
+  .field input { width: 100%; min-height: 52px; font-size: 18px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink); padding: 0 14px; }
+  .field input:disabled { opacity: .55; }
+  .big { width: 100%; min-height: 76px; margin: 16px 0; border: 0; border-radius: 18px; font-size: 22px; font-weight: 700; }
+  .big.start { background: var(--ok); color: #052E16; }
+  .big.stop { background: #334155; color: #fff; }
+  .big.armed { background: #7F1D1D; color: #fff; }
+  .big:disabled { opacity: .35; cursor: not-allowed; }
+  .card { background: var(--card); border-radius: 18px; padding: 18px 18px 16px; margin-bottom: 12px; }
+  .state { display: flex; align-items: center; gap: 12px; font-size: 24px; font-weight: 700; line-height: 1.2; }
+  .state::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); flex: none; }
+  .state[data-tone="ok"]::before { background: var(--ok); }
+  .state[data-tone="warn"]::before { background: var(--warn); }
+  .state[data-tone="error"]::before { background: var(--err); }
+  .state[data-tone="error"] { color: var(--err); }
+  .detail { color: var(--muted); font-size: 15px; margin-top: 8px; }
+  .label { font-size: 14px; color: var(--muted); }
+  .next { font-size: 32px; font-weight: 700; margin-top: 2px; line-height: 1.15; }
+  .landmark { font-size: 16px; color: var(--muted); margin-top: 4px; }
+  .link { background: none; border: 0; color: var(--accent); font-size: 15px; padding: 12px 0 0; min-height: 44px; text-align: left; }
+  .fix { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 6px; }
+  .fix[hidden] { display: none; }
+  .fix button { min-height: 52px; border-radius: 12px; border: 1px solid var(--line); background: #1E2833; color: var(--ink); font-weight: 600; }
+  .note { color: var(--muted); font-size: 14px; margin-top: 18px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Shuttle driver</h1>
+  <p class="muted" id="routeLine"></p>
+
+  <div class="setup" id="setupMsg" hidden>Not connected yet: add the Supabase project URL and key to <b>config.js</b> (see SETUP.md).</div>
+
+  <label class="field"><span>Driver passcode</span>
+    <input id="pass" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false">
+  </label>
+
+  <button id="toggle" type="button" class="big start">Start sharing location</button>
+
+  <section class="card" aria-live="polite">
+    <div class="state" id="state" data-tone="idle">Not sharing</div>
+    <div class="detail" id="detail"></div>
+  </section>
+
+  <section class="card">
+    <div class="label">Next stop</div>
+    <div class="next" id="next">—</div>
+    <div class="landmark" id="nextLandmark"></div>
+    <button id="fixBtn" type="button" class="link">Wrong? Set the next stop (only while stopped)</button>
+    <div class="fix" id="fix" hidden></div>
+  </section>
+
+  <p class="note">Keep this page open with the phone mounted and charging. If the screen locks or you switch apps, sharing pauses and students see the location go out of date. Don't touch the phone while driving.</p>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"
+        integrity="sha384-A97u3Qnt9GZHURO9YJZRe7VQgGUeFzcv6I1oIGnUTxQrCxnpQMwR0/G8F2zt9abZ" crossorigin="anonymous"></script>
+<script src="config.js"></script>
+<script src="shuttle.js"></script>
+<script>
+{
+  const cfg = window.SHUTTLE_CONFIG;
+  const S = window.Shuttle;
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const n = cfg.stops.length;
+
+  $("routeLine").textContent = "Town loop · " + cfg.stops.map((s) => s.name).concat(cfg.stops[0].name).join(" → ");
+
+  const configured = Boolean(cfg.supabaseUrl && cfg.supabaseKey);
+  const client = configured && window.supabase
+    ? window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } })
+    : null;
+  if (!client) { $("setupMsg").hidden = false; $("toggle").disabled = true; }
+
+  let sharing = false, watchId = null;
+  let fix = null;          // latest usable GPS reading { lat, lng, acc, t }
+  let lowAccuracy = null;  // accuracy of the latest rejected reading
+  let lastSentOk = 0, lastAttempt = 0, inFlight = false, lastNudge = 0;
+  let pending = null;      // the location update currently being sent, if any
+  let problem = null;      // { kind, tone, text, detail }
+  let wake = null, wakeNote = "";
+  let stopArmedUntil = 0;
+  let state = loadState(); // where in the loop we are: { leg, at }
+
+  try { $("pass").value = localStorage.getItem("mx-driver-pass") || ""; } catch (e) {}
+
+  function loadState() {
+    try {
+      const s = JSON.parse(localStorage.getItem("mx-driver-state"));
+      if (s && Date.now() - s.t < 15 * 60 * 1000) return { leg: s.leg, at: s.at };
+    } catch (e) {}
+    return null;
+  }
+  function saveState() {
+    try { localStorage.setItem("mx-driver-state", JSON.stringify({ leg: state.leg, at: state.at, t: Date.now() })); } catch (e) {}
+  }
+
+  /* ---------- sharing ---------- */
+  function start() {
+    if (!client) return;
+    if (!$("pass").value.trim()) { problem = { kind: "pass", tone: "error", text: "Enter the driver passcode first" }; return render(); }
+    if (!("geolocation" in navigator)) { problem = { kind: "geo", tone: "error", text: "This browser can't share location" }; return render(); }
+    sharing = true; problem = null; fix = null; lowAccuracy = null; lastSentOk = 0; lastAttempt = 0;
+    watchId = navigator.geolocation.watchPosition(onFix, onGeoError, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+    keepAwake();
+    render();
+  }
+
+  async function stop(tellServer) {
+    sharing = false;
+    if (tellServer) problem = null; // the driver chose to stop: clear old warnings
+    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+    if (wake) { try { await wake.release(); } catch (e) {} wake = null; }
+    render();
+    if (tellServer) {
+      // Let an update that's already on its way finish first, so it can't land after "stopped".
+      if (pending) { try { await pending; } catch (e) {} }
+      try { await rpc(null, false); } catch (e) {}
+    }
+  }
+
+  function onFix(p) {
+    const f = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, t: Date.now() };
+    if (f.acc > cfg.maxAccuracyMeters) { lowAccuracy = f.acc; return render(); }
+    lowAccuracy = null;
+    fix = f;
+    state = S.updateState(cfg, state, f);
+    saveState();
+    if (problem && problem.kind === "gps") problem = null;
+    render();
+  }
+
+  function onGeoError(e) {
+    if (!sharing) return;
+    if (e.code === 1) {
+      problem = { kind: "perm", tone: "error", text: "Location permission denied", detail: "Allow location for this site in your browser settings, then tap Start again." };
+      stop(false);
+    } else {
+      problem = { kind: "gps", tone: "warn", text: "Waiting for GPS signal…", detail: "" };
+      render();
+    }
+  }
+
+  async function rpc(f, on) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 10000); // give up on a hung request; the next one retries
+    try {
+      const { error } = await client.rpc("update_shuttle", {
+        p_passcode: $("pass").value.trim(),
+        p_lat: f ? f.lat : null, p_lng: f ? f.lng : null, p_accuracy: f ? Math.round(f.acc) : null,
+        p_leg: on ? state.leg : null, p_at_stop: on ? state.at : null, p_sharing: on,
+      }).abortSignal(ctrl.signal);
+      if (error) throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function send() {
+    inFlight = true; lastAttempt = Date.now();
+    try {
+      pending = rpc(fix, true);
+      await pending;
+      lastSentOk = Date.now();
+      if (problem && (problem.kind === "net" || problem.kind === "area")) problem = null;
+      try { localStorage.setItem("mx-driver-pass", $("pass").value.trim()); } catch (e) {}
+    } catch (err) {
+      const msg = String((err && err.message) || err);
+      if (/passcode/i.test(msg)) {
+        problem = { kind: "pass", tone: "error", text: "Wrong passcode", detail: "Nothing was sent. Check the passcode and tap Start again." };
+        stop(false);
+      } else if (/service area/i.test(msg)) {
+        problem = { kind: "area", tone: "warn", text: "Outside the service area", detail: "Location not sent." };
+      } else {
+        problem = { kind: "net", tone: "warn", text: "Can't reach the server · retrying", detail: "" };
+      }
+    } finally {
+      inFlight = false; pending = null; render();
+    }
+  }
+
+  setInterval(() => {
+    if (sharing) {
+      const t = Date.now();
+      const fresh = fix && t - fix.t < 30000;
+      if (fresh && !inFlight && t - lastAttempt >= cfg.sendEverySeconds * 1000) send();
+      // Some phones stop reporting when standing still; ask again so the location stays fresh.
+      if ((!fix || t - fix.t > 15000) && t - lastNudge > 15000) {
+        lastNudge = t;
+        navigator.geolocation.getCurrentPosition(onFix, onGeoError, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
+      }
+    }
+    render();
+  }, 1000);
+
+  /* ---------- keep the screen on ---------- */
+  async function keepAwake() {
+    if (!("wakeLock" in navigator)) { wakeNote = "This browser can't keep the screen on. Set Auto-Lock to Never."; return render(); }
+    try {
+      wake = await navigator.wakeLock.request("screen");
+      wakeNote = "Screen stays on";
+      wake.addEventListener("release", () => { wake = null; if (sharing) wakeNote = "Screen may lock"; render(); });
+    } catch (e) {
+      wakeNote = "Couldn't keep the screen on. Set Auto-Lock to Never.";
+    }
+    render();
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (sharing && document.visibilityState === "visible" && !wake) keepAwake();
+  });
+
+  /* ---------- controls ---------- */
+  $("toggle").addEventListener("click", () => {
+    if (!sharing) return start();
+    if (Date.now() < stopArmedUntil) { stopArmedUntil = 0; stop(true); }
+    else { stopArmedUntil = Date.now() + 3000; render(); }
+  });
+
+  $("fix").innerHTML = cfg.stops.map((s, i) => `<button type="button" data-i="${i}">${esc(s.name)}</button>`).join("");
+  $("fixBtn").addEventListener("click", () => { $("fix").hidden = !$("fix").hidden; });
+  $("fix").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const i = Number(b.dataset.i);
+    state = { leg: (i - 1 + n) % n, at: null };
+    if (fix) state = S.updateState(cfg, state, fix);
+    saveState();
+    $("fix").hidden = true;
+    render();
+  });
+
+  /* ---------- drawing ---------- */
+  function render() {
+    const btn = $("toggle");
+    const armed = sharing && Date.now() < stopArmedUntil;
+    btn.textContent = !sharing ? "Start sharing location" : armed ? "Tap again to stop" : "Stop sharing";
+    btn.className = "big " + (!sharing ? "start" : armed ? "armed" : "stop");
+    $("pass").disabled = sharing;
+
+    let tone, text, detail = "";
+    if (problem) ({ tone, text, detail = "" } = problem);
+    else if (!sharing) { tone = "idle"; text = "Not sharing"; detail = "Students see “Shuttle offline”."; }
+    else if (!fix && lowAccuracy) { tone = "warn"; text = `GPS accuracy too low (±${Math.round(lowAccuracy)} m)`; detail = "Waiting for a better signal. Nothing sent yet."; }
+    else if (!fix) { tone = "warn"; text = "Getting your location…"; }
+    else if (!lastSentOk) { tone = "warn"; text = "Connecting…"; }
+    else {
+      const age = (Date.now() - lastSentOk) / 1000;
+      tone = age < cfg.staleAfterSeconds ? "ok" : "warn";
+      text = `Sharing · last sent ${Math.max(0, Math.round(age))}s ago`;
+    }
+    $("state").dataset.tone = tone;
+    $("state").textContent = text;
+    const bits = [];
+    if (detail) bits.push(detail);
+    if (sharing && fix) bits.push(`GPS ±${Math.round(fix.acc)} m`);
+    if (sharing && wakeNote) bits.push(wakeNote);
+    $("detail").textContent = bits.join(" · ");
+
+    const shown = !state ? null : state.at !== null ? state.at : (state.leg + 1) % n;
+    $("next").textContent = shown === null ? "—" : (state.at !== null ? "At " : "") + cfg.stops[shown].name;
+    $("nextLandmark").textContent = shown === null ? "" : cfg.stops[shown].landmark || "";
+  }
+  render();
+}
+</script>
+</body>
+</html>

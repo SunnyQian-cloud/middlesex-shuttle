@@ -1,0 +1,25 @@
+name: Keep Supabase awake
+
+# Supabase pauses free projects that get too little database activity in a week.
+# This reads the shuttle's status once a day so the project stays on.
+on:
+  schedule:
+    - cron: "17 14 * * *"   # every day at 14:17 UTC (about 9 AM Eastern)
+  workflow_dispatch:         # lets you run it by hand from the Actions tab
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read the shuttle status from Supabase
+        env:
+          SUPABASE_URL: https://mkrvgnwesbqlpzbtwylq.supabase.co
+          # The publishable key: the same public key that's already in config.js.
+          SUPABASE_KEY: sb_publishable_50ceMOu3vkg5MjDEdWjEqA_ZxL_FleF
+        run: |
+          curl --fail --silent --show-error --retry 3 --retry-delay 10 \
+            "$SUPABASE_URL/rest/v1/shuttle_status?select=updated_at&id=eq.1" \
+            -H "apikey: $SUPABASE_KEY"
+          echo
+          echo "Supabase answered, so the project counts as active."

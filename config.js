@@ -37,6 +37,9 @@ window.SHUTTLE_CONFIG = {
   // 4) Road distance of each leg, in meters: Campus→Stop 1, Stop 1→Stop 2, Stop 2→Campus.
   //    These came from a routing service. The real driver's route may differ.
   legMeters: [5490, 760, 6540],
+  // Stop 1→Campus when the shuttle skips Stop 2. A placeholder (assumed to be about the same as
+  // the drive out) until someone measures it on a real ride.
+  directReturnMeters: 5490,
 
   // 5) Estimate assumptions. These are placeholders until someone times a real loop.
   avgSpeedMps: 9,   // average speed in meters per second (9 m/s ≈ 20 mph, including lights)

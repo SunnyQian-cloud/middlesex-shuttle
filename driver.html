@@ -284,9 +284,10 @@
     if (sharing && wakeNote) bits.push(wakeNote);
     $("detail").textContent = bits.join(" · ");
 
-    const shown = !state ? null : state.at !== null ? state.at : (state.leg + 1) % n;
+    const shown = !state ? null : state.at !== null ? state.at : S.legEnds(cfg, state.leg).to;
     $("next").textContent = shown === null ? "—" : (state.at !== null ? "At " : "") + cfg.stops[shown].name;
-    $("nextLandmark").textContent = shown === null ? "" : cfg.stops[shown].landmark || "";
+    $("nextLandmark").textContent = shown === null ? ""
+      : (state.at === null && S.isDirect(cfg, state.leg) ? `Skipping ${cfg.stops[n - 1].name} · ` : "") + (cfg.stops[shown].landmark || "");
   }
   render();
 }

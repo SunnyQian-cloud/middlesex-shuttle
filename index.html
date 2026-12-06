@@ -71,7 +71,7 @@
   .foot details { margin-top: 18px; }
   .foot details[hidden] { display: none; }
   .foot summary { cursor: pointer; color: var(--gray); min-height: 32px; }
-  .foot .ctrls { display: flex; gap: 10px; margin-top: 10px; }
+  .foot .ctrls { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
   .foot .ctrls button { border: 1px solid var(--line); background: transparent; color: var(--ink); padding: 10px 16px; min-height: 44px; cursor: pointer; }
 </style>
 </head>
@@ -111,6 +111,7 @@
       <div class="ctrls">
         <button type="button" id="speedBtn">Speed 10×</button>
         <button type="button" id="gpsBtn">Pause GPS</button>
+        <button type="button" id="skipBtn" aria-pressed="false">Skip Stop 2: off</button>
       </div>
     </details>
   </footer>
@@ -176,6 +177,7 @@
       const kind = result.stops[i].kind;
       if (kind === "at_stop" || kind === "at_campus") out[i] = "Shuttle is here";
       if (kind === "after_campus") out[i] = "Next loop";
+      if (kind === "skipped") out[i] = "Not this trip";
     });
     return out;
   }
@@ -207,11 +209,12 @@
       const at = row.at_stop, next = (at + 1) % n;
       return { state: st.state, main: at === 0 ? `At campus · Next: ${run.stops[next].name}` : `At ${run.stops[at].name}`, meta: updated };
     }
-    const next = (row.leg + 1) % n, e = result.stops[next];
+    const next = S.legEnds(run, row.leg).to, e = result.stops[next];
     const near = row.near ? `Near ${row.near} · ` : ""; // a street name, once the driver phone can provide one
+    const skipping = S.isDirect(run, row.leg) ? ` · Skipping ${run.stops[n - 1].name}` : "";
     return {
       state: st.state,
-      main: `${near}Heading to ${run.stops[next].name}`,
+      main: `${near}Heading to ${run.stops[next].name}${skipping}`,
       meta: (e.kind === "eta" ? `${S.miles(e.meters)} to next stop · ` : "") + updated,
     };
   }
@@ -273,16 +276,25 @@
     $("checkinBtn").addEventListener("click", () => { $("cnote").hidden = false; });
 
     const WAIT_AT_CAMPUS = 180; // the simulator's own made-up campus wait
-    const phases = [];
-    let total = 0;
-    for (let i = 0; i < n; i++) {
-      const wait = i === 0 ? WAIT_AT_CAMPUS : run.dwellSeconds;
-      phases.push({ at: i, start: total, dur: wait }); total += wait;
-      const drive = S.legSeconds(run, i);
-      phases.push({ from: i, to: (i + 1) % n, start: total, dur: drive }); total += drive;
+    // Two possible loops: the normal one, and one that goes from Stop 1 straight back to campus.
+    function makePlan(skip) {
+      const phases = [];
+      let total = 0;
+      const add = (ph) => { ph.start = total; phases.push(ph); total += ph.dur; };
+      for (let i = 0; i < n; i++) {
+        add({ at: i, dur: i === 0 ? WAIT_AT_CAMPUS : run.dwellSeconds });
+        if (skip && i === n - 2) {
+          add({ from: i, to: 0, dur: (run.directReturnMeters || run.legMeters[0]) / run.avgSpeedMps });
+          break;
+        }
+        add({ from: i, to: (i + 1) % n, dur: S.legSeconds(run, i) });
+      }
+      return { phases, total };
     }
+    const plans = { normal: makePlan(false), skip: makePlan(true) };
+    let plan = plans.normal, skipNext = false;
     const positionAt = (t) => {
-      const p = phases.find((ph) => t >= ph.start && t < ph.start + ph.dur) || phases[0];
+      const p = plan.phases.find((ph) => t >= ph.start && t < ph.start + ph.dur) || plan.phases[0];
       if (p.at !== undefined) return { lat: run.stops[p.at].lat, lng: run.stops[p.at].lng };
       const f = (t - p.start) / p.dur, a = run.stops[p.from], b = run.stops[p.to];
       return { lat: a.lat + (b.lat - a.lat) * f, lng: a.lng + (b.lng - a.lng) * f };
@@ -295,7 +307,8 @@
 
     const tick = (steps) => {
       for (let k = 0; k < steps; k++) { // one simulated second at a time
-        simT = (simT + 1) % total;
+        simT += 1;
+        if (simT >= plan.total) { simT -= plan.total; plan = skipNext ? plans.skip : plans.normal; } // a new loop starts
         simClock += 1000;
         if (gpsOn) {
           const pos = positionAt(simT);
@@ -306,6 +319,17 @@
     };
     tick(1);
     setInterval(() => { tick(speed); render(); }, 1000);
+
+    $("skipBtn").addEventListener("click", () => {
+      skipNext = !skipNext;
+      // Takes effect right away if the shuttle hasn't left Stop 1 yet; otherwise from the next loop.
+      const leftStop1 = plan.phases.find((ph) => ph.from === n - 2);
+      if (plan === (skipNext ? plans.normal : plans.skip) && leftStop1 && simT < leftStop1.start) {
+        plan = skipNext ? plans.skip : plans.normal;
+      }
+      $("skipBtn").textContent = `Skip ${run.stops[n - 1].name}: ${skipNext ? "on" : "off"}`;
+      $("skipBtn").setAttribute("aria-pressed", String(skipNext));
+    });
 
     const speeds = [1, 10, 30];
     $("speedBtn").addEventListener("click", () => {

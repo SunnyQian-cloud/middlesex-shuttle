@@ -18,6 +18,11 @@
   const CAMPUS = 0;            // campus is always the first stop
   const DEPART_MARGIN_M = 30;  // must be this far beyond a stop's radius to count as having left
   const OFF_ROUTE_DETOUR_M = 3000;
+  // Skipping the last town stop (Stop 2): the shuttle may go straight from the stop before it
+  // back to campus. Only decided after several GPS readings in a row agree.
+  const SKIP_AWAY_M = 300;     // this much farther from the skipped stop than where it left from…
+  const SKIP_TOWARD_M = 200;   // …and this much closer to campus
+  const SKIP_READINGS = 3;     // readings in a row before deciding (about 15 seconds)
 
   /* ---------- geometry ---------- */
 
@@ -32,16 +37,28 @@
 
   const nextIndex = (i, n) => (i + 1) % n;
 
+  // Legs 0…n-1 are the normal loop. Leg n is the "direct return": from the stop before the
+  // last one (Stop 1) straight back to campus, skipping the last stop (Stop 2).
+  function legEnds(cfg, leg) {
+    const n = cfg.stops.length;
+    return leg === n ? { from: n - 2, to: CAMPUS } : { from: leg, to: nextIndex(leg, n) };
+  }
+  const isDirect = (cfg, leg) => leg === cfg.stops.length;
+  const legLength = (cfg, leg) => isDirect(cfg, leg)
+    ? (cfg.directReturnMeters || cfg.legMeters[0])
+    : cfg.legMeters[leg];
+
   // How far out of the way `pos` is from the straight line of leg `leg` (0 = right on it).
   function detour(cfg, leg, pos) {
-    const a = cfg.stops[leg];
-    const b = cfg.stops[nextIndex(leg, cfg.stops.length)];
+    const { from, to } = legEnds(cfg, leg);
+    const a = cfg.stops[from], b = cfg.stops[to];
     return distance(a, pos) + distance(pos, b) - distance(a, b);
   }
 
   /* ---------- driver phone: where in the loop is the shuttle? ----------
    * state = { leg, at }
    *   leg = i means driving from stops[i] toward stops[i + 1]
+   *         (leg = number of stops means going straight back to campus, skipping Stop 2)
    *   at  = index of the stop the shuttle is at right now, or null
    */
 
@@ -69,13 +86,29 @@
       if (distance(pos, here) > here.radius + DEPART_MARGIN_M) return { leg: state.at, at: null };
       return state;
     }
+    const n = stops.length;
     // Only the next stop in order counts as an arrival, so passing close to another stop
     // on the way somewhere else does not confuse it.
-    const next = nextIndex(state.leg, stops.length);
+    const next = legEnds(cfg, state.leg).to;
     if (distance(pos, stops[next]) <= stops[next].radius) return { leg: next, at: next };
     // If a stop was skipped, getting back to campus restarts the loop.
     if (next !== CAMPUS && distance(pos, stops[CAMPUS]) <= stops[CAMPUS].radius) {
       return { leg: CAMPUS, at: CAMPUS };
+    }
+    // Thought it was skipping Stop 2, but it went there after all.
+    if (isDirect(cfg, state.leg) && distance(pos, stops[n - 1]) <= stops[n - 1].radius) {
+      return { leg: n - 1, at: n - 1 };
+    }
+    // Heading for Stop 2: is it actually driving straight back to campus instead?
+    if (n >= 3 && state.leg === n - 2) {
+      const from = stops[n - 2], skipped = stops[n - 1], campus = stops[CAMPUS];
+      const away = distance(pos, skipped) > distance(from, skipped) + SKIP_AWAY_M;
+      const toward = distance(pos, campus) < distance(from, campus) - SKIP_TOWARD_M;
+      if (away && toward) {
+        const count = (state.skipCount || 0) + 1;
+        return count >= SKIP_READINGS ? { leg: n, at: null } : { leg: state.leg, at: null, skipCount: count };
+      }
+      if (state.skipCount) return { leg: state.leg, at: null }; // one odd reading: start counting again
     }
     return state;
   }
@@ -166,19 +199,20 @@
     if (detour(cfg, leg, pos) > OFF_ROUTE_DETOUR_M) {
       return stops.map(() => ({ kind: "unavailable", reason: "off_route" }));
     }
-    const next = nextIndex(leg, n);
-    const straight = distance(stops[leg], stops[next]);
+    const { from, to: next } = legEnds(cfg, leg);
+    const straight = distance(stops[from], stops[next]);
     const fractionLeft = straight > 0 ? Math.min(1, Math.max(0, distance(pos, stops[next]) / straight)) : 0;
-    const m = fractionLeft * cfg.legMeters[leg];
+    const m = fractionLeft * legLength(cfg, leg);
     const t = m / cfg.avgSpeedMps;
     out[next] = { kind: "eta", seconds: t, meters: m };
     walk(cfg, out, next, t, m, false);
+    if (isDirect(cfg, leg)) out[n - 1] = { kind: "skipped" }; // Stop 2 isn't served this trip
     return out;
   }
 
   // The main function the student page calls.
   // Returns { status, stops: [ { kind, seconds?, meters?, reason? } per stop ] }
-  // kinds: eta | arriving | at_stop | at_campus | after_departure | after_campus | unavailable
+  // kinds: eta | arriving | at_stop | at_campus | after_departure | after_campus | skipped | unavailable
   function estimates(cfg, row, now) {
     const status = trackingStatus(cfg, row, now);
     const n = cfg.stops.length;
@@ -187,7 +221,7 @@
     }
     const live = status.state === "live";
     const stops = rawEstimates(cfg, row).map((e) => {
-      if (e.kind === "unavailable") return e;
+      if (e.kind === "unavailable" || e.kind === "skipped") return e;
       // Things that can change any second ("at the stop", "at campus") are only shown when live.
       if (e.kind === "at_stop" || e.kind === "at_campus" || e.kind === "after_departure") {
         return live ? e : { kind: "unavailable" };
@@ -208,10 +242,11 @@
   function loopPosition(cfg, row) {
     if (!row || row.lat == null || row.lng == null) return null;
     if (row.at_stop !== null && row.at_stop !== undefined) return { leg: row.at_stop, fraction: 0 };
-    const next = nextIndex(row.leg, cfg.stops.length);
-    const straight = distance(cfg.stops[row.leg], cfg.stops[next]);
+    const { from, to: next } = legEnds(cfg, row.leg);
+    const straight = distance(cfg.stops[from], cfg.stops[next]);
     const left = straight > 0 ? Math.min(1, Math.max(0, distance(row, cfg.stops[next]) / straight)) : 0;
-    return { leg: row.leg, fraction: 1 - left };
+    // A direct return is drawn on the last leg (the one that ends at campus).
+    return { leg: isDirect(cfg, row.leg) ? cfg.stops.length - 1 : row.leg, fraction: 1 - left };
   }
 
   /* ---------- wording ---------- */
@@ -269,6 +304,8 @@
         const n = minutes(e.seconds);
         return { big: `${n}+`, unit: "min", line: `At least ${n} min`, sub: "It goes back to campus first" };
       }
+      case "skipped":
+        return { big: "—", unit: "", line: "Not stopping here this trip", sub: "It's heading straight back to campus" };
       default:
         return {
           big: "—", unit: "", line: "Arrival estimate unavailable",
@@ -285,6 +322,7 @@
       case "at_stop": case "at_campus": return "Here";
       case "after_departure": return `${minutes(e.seconds)} min after it leaves`;
       case "after_campus": return `${minutes(e.seconds)}+ min`;
+      case "skipped": return "Not this trip";
       default: return "—";
     }
   }
@@ -292,7 +330,7 @@
   const api = {
     CAMPUS, distance, initialState, updateState, inService, hoursLabel,
     trackingStatus, rawEstimates, estimates, headline, shortLabel, statusText,
-    minutes, miles, legSeconds, loopPosition, clockTime, ago,
+    minutes, miles, legSeconds, loopPosition, clockTime, ago, legEnds, isDirect,
   };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.Shuttle = api;

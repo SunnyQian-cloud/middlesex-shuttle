@@ -17,6 +17,7 @@
 
   const CAMPUS = 0;            // campus is always the first stop
   const DEPART_MARGIN_M = 30;  // must be this far beyond a stop's radius to count as having left
+  const DEPART_READINGS = 3;   // …for this many GPS readings in a row (one bad reading isn't enough)
   const OFF_ROUTE_DETOUR_M = 3000;
   // Skipping the last town stop (Stop 2): the shuttle may go straight from the stop before it
   // back to campus. Only decided after several GPS readings in a row agree.
@@ -83,8 +84,11 @@
 
     if (state.at !== null) {
       const here = stops[state.at];
-      if (distance(pos, here) > here.radius + DEPART_MARGIN_M) return { leg: state.at, at: null };
-      return state;
+      if (distance(pos, here) > here.radius + DEPART_MARGIN_M) {
+        const count = (state.leaveCount || 0) + 1;
+        return count >= DEPART_READINGS ? { leg: state.at, at: null } : { leg: state.leg, at: state.at, leaveCount: count };
+      }
+      return state.leaveCount ? { leg: state.leg, at: state.at } : state; // back inside: start counting again
     }
     const n = stops.length;
     // Only the next stop in order counts as an arrival, so passing close to another stop
@@ -166,9 +170,10 @@
 
   // Fill in arrival estimates for the stops after `from`, once around the loop.
   // atFrom = true when the shuttle is sitting at `from` right now.
-  function walk(cfg, out, from, t, m, atFrom) {
+  // firstKind forces the kind for the stops before campus (used for "after it leaves").
+  function walk(cfg, out, from, t, m, atFrom, firstKind) {
     const n = cfg.stops.length;
-    let kind = from === CAMPUS ? (atFrom ? "after_departure" : "after_campus") : "eta";
+    let kind = firstKind || (from === CAMPUS ? (atFrom ? "after_departure" : "after_campus") : "eta");
     if (!atFrom && from !== CAMPUS) t += cfg.dwellSeconds;
     let i = from;
     for (let step = 1; step < n; step++) {
@@ -182,7 +187,9 @@
   }
 
   // Estimates from the shuttle's reported position, ignoring how old the report is.
-  function rawEstimates(cfg, row) {
+  // wait (optional, when parked at a town stop): { atReport: seconds it had waited when the
+  // report was sent, overstay: true once it has waited longer than the usual stop time }.
+  function rawEstimates(cfg, row, wait) {
     const stops = cfg.stops;
     const n = stops.length;
     const out = new Array(n);
@@ -190,7 +197,18 @@
 
     if (at !== null && at !== undefined) {
       out[at] = { kind: at === CAMPUS ? "at_campus" : "at_stop", seconds: 0, meters: 0 };
-      walk(cfg, out, at, 0, 0, true);
+      if (at === CAMPUS) {
+        walk(cfg, out, at, 0, 0, true); // the wait at campus is unknown: "after it leaves"
+      } else if (wait && wait.overstay) {
+        // Waiting longer than usual (e.g. a student called): can't know when it leaves.
+        out[at].long = true;
+        walk(cfg, out, at, 0, 0, true, "after_departure");
+      } else {
+        // A normal stop: count down whatever is left of the usual wait.
+        const left = Math.max(0, cfg.dwellSeconds - (wait ? wait.atReport : 0));
+        walk(cfg, out, at, left, 0, true);
+        out.forEach((e) => { if (e && e.kind === "eta") e.parked = true; });
+      }
       return out;
     }
 
@@ -220,7 +238,16 @@
       return { status, stops: Array.from({ length: n }, () => ({ kind: "unavailable" })) };
     }
     const live = status.state === "live";
-    const stops = rawEstimates(cfg, row).map((e) => {
+    // Parked at a town stop: how long has it been there? (the database records the arrival time)
+    let wait = null;
+    if (row.at_stop != null && row.at_stop !== CAMPUS && row.at_since != null) {
+      const since = timeOf(row.at_since);
+      wait = {
+        atReport: Math.max(0, (timeOf(row.updated_at) - since) / 1000),
+        overstay: (now - since) / 1000 > cfg.dwellSeconds,
+      };
+    }
+    const stops = rawEstimates(cfg, row, wait).map((e) => {
       if (e.kind === "unavailable" || e.kind === "skipped") return e;
       // Things that can change any second ("at the stop", "at campus") are only shown when live.
       if (e.kind === "at_stop" || e.kind === "at_campus" || e.kind === "after_departure") {
@@ -228,7 +255,7 @@
       }
       // eta / after_campus: count down by however old the report is.
       const seconds = e.seconds - status.age;
-      const meters = Math.max(0, e.meters - status.age * cfg.avgSpeedMps);
+      const meters = e.parked ? e.meters : Math.max(0, e.meters - status.age * cfg.avgSpeedMps);
       if (e.kind === "eta" && seconds < 60) {
         return live ? { kind: "arriving", seconds: 0, meters: 0 } : { kind: "unavailable" };
       }

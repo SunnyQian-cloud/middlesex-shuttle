@@ -112,6 +112,7 @@
         <button type="button" id="speedBtn">Speed 10×</button>
         <button type="button" id="gpsBtn">Pause GPS</button>
         <button type="button" id="skipBtn" aria-pressed="false">Skip Stop 2: off</button>
+        <button type="button" id="longBtn" aria-pressed="false">Long wait at stops: off</button>
       </div>
     </details>
   </footer>
@@ -207,7 +208,10 @@
     if (result.stops.every((e) => e.reason === "off_route")) return { state: st.state, main: "Away from its usual route", meta: updated };
     if (row.at_stop != null) {
       const at = row.at_stop, next = (at + 1) % n;
-      return { state: st.state, main: at === 0 ? `At campus · Next: ${run.stops[next].name}` : `At ${run.stops[at].name}`, meta: updated };
+      const here = at === 0 ? `At campus · Next: ${run.stops[next].name}`
+        : result.stops[at].long ? `Waiting at ${run.stops[at].name} · longer than usual`
+        : `At ${run.stops[at].name}`;
+      return { state: st.state, main: here, meta: updated };
     }
     const next = S.legEnds(run, row.leg).to, e = result.stops[next];
     const near = row.near ? `Near ${row.near} · ` : ""; // a street name, once the driver phone can provide one
@@ -253,7 +257,7 @@
       const timer = setTimeout(() => ctrl.abort(), 8000); // don't wait forever on a bad connection
       try {
         const { data, error } = await client.from("shuttle_status")
-          .select("lat,lng,leg,at_stop,sharing,updated_at").eq("id", 1).abortSignal(ctrl.signal).single();
+          .select("lat,lng,leg,at_stop,at_since,sharing,updated_at").eq("id", 1).abortSignal(ctrl.signal).single();
         if (error) throw error;
         row = data; connectionProblem = false;
       } catch (e) {
@@ -277,12 +281,13 @@
 
     const WAIT_AT_CAMPUS = 180; // the simulator's own made-up campus wait
     // Two possible loops: the normal one, and one that goes from Stop 1 straight back to campus.
-    function makePlan(skip) {
+    const LONG_WAIT = 6 * 60; // "a student called and asked the driver to wait"
+    function makePlan(skip, long) {
       const phases = [];
       let total = 0;
       const add = (ph) => { ph.start = total; phases.push(ph); total += ph.dur; };
       for (let i = 0; i < n; i++) {
-        add({ at: i, dur: i === 0 ? WAIT_AT_CAMPUS : run.dwellSeconds });
+        add({ at: i, dur: i === 0 ? WAIT_AT_CAMPUS : long ? LONG_WAIT : run.dwellSeconds });
         if (skip && i === n - 2) {
           add({ from: i, to: 0, dur: (run.directReturnMeters || run.legMeters[0]) / run.avgSpeedMps });
           break;
@@ -291,8 +296,8 @@
       }
       return { phases, total };
     }
-    const plans = { normal: makePlan(false), skip: makePlan(true) };
-    let plan = plans.normal, skipNext = false;
+    let skipNext = false, longNext = false;
+    let plan = makePlan(false, false);
     const positionAt = (t) => {
       const p = plan.phases.find((ph) => t >= ph.start && t < ph.start + ph.dur) || plan.phases[0];
       if (p.at !== undefined) return { lat: run.stops[p.at].lat, lng: run.stops[p.at].lng };
@@ -302,33 +307,41 @@
 
     let simT = WAIT_AT_CAMPUS + 0.35 * S.legSeconds(run, 0); // start part-way to Stop 1
     let simClock = Date.now();
-    let speed = 10, gpsOn = true, state = null;
+    let speed = 10, gpsOn = true, state = null, atSince = null, prevAt = null;
     now = () => simClock;
 
     const tick = (steps) => {
       for (let k = 0; k < steps; k++) { // one simulated second at a time
         simT += 1;
-        if (simT >= plan.total) { simT -= plan.total; plan = skipNext ? plans.skip : plans.normal; } // a new loop starts
+        if (simT >= plan.total) { simT -= plan.total; plan = makePlan(skipNext, longNext); } // a new loop starts
         simClock += 1000;
         if (gpsOn) {
           const pos = positionAt(simT);
           state = S.updateState(run, state, pos);
-          row = { ...pos, leg: state.leg, at_stop: state.at, sharing: true, updated_at: simClock };
+          if (state.at !== prevAt) { atSince = state.at === null ? null : simClock; prevAt = state.at; } // like the database
+          row = { ...pos, leg: state.leg, at_stop: state.at, at_since: atSince, sharing: true, updated_at: simClock };
         }
       }
     };
     tick(1);
     setInterval(() => { tick(speed); render(); }, 1000);
 
+    // A switch takes effect right away if the shuttle hasn't left Stop 1 yet; otherwise from the next loop.
+    function replan() {
+      const leftStop1 = plan.phases.find((ph) => ph.from === n - 2);
+      if (leftStop1 && simT < leftStop1.start) plan = makePlan(skipNext, longNext);
+    }
     $("skipBtn").addEventListener("click", () => {
       skipNext = !skipNext;
-      // Takes effect right away if the shuttle hasn't left Stop 1 yet; otherwise from the next loop.
-      const leftStop1 = plan.phases.find((ph) => ph.from === n - 2);
-      if (plan === (skipNext ? plans.normal : plans.skip) && leftStop1 && simT < leftStop1.start) {
-        plan = skipNext ? plans.skip : plans.normal;
-      }
+      replan();
       $("skipBtn").textContent = `Skip ${run.stops[n - 1].name}: ${skipNext ? "on" : "off"}`;
       $("skipBtn").setAttribute("aria-pressed", String(skipNext));
+    });
+    $("longBtn").addEventListener("click", () => {
+      longNext = !longNext;
+      replan();
+      $("longBtn").textContent = `Long wait at stops: ${longNext ? "on" : "off"}`;
+      $("longBtn").setAttribute("aria-pressed", String(longNext));
     });
 
     const speeds = [1, 10, 30];

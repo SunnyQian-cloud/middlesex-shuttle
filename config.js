@@ -43,7 +43,9 @@ window.SHUTTLE_CONFIG = {
 
   // 5) Estimate assumptions. These are placeholders until someone times a real loop.
   avgSpeedMps: 9,   // average speed in meters per second (9 m/s ≈ 20 mph, including lights)
-  dwellSeconds: 60, // how long the shuttle usually waits at Stop 1 and Stop 2
+  dwellSeconds: 120, // how long the shuttle usually waits at Stop 1 and Stop 2 (2 min; observed 2–3).
+                     // Kept on the short side so students aren't told it's later than it is.
+                     // If it waits longer, later stops show "min after it leaves" instead.
 
   // 6) Timing
   sendEverySeconds: 5,          // how often the driver's phone sends its location
